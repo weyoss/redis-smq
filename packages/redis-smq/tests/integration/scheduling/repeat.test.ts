@@ -7,13 +7,14 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { EQueueType, RedisSMQ } from '../../../src/index.js';
 import { waitFor } from '../../helpers/assertions/wait-for.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
 import { findById } from '../../helpers/assertions/find-by-id.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for the `setScheduledRepeat` parameter.
@@ -76,6 +77,10 @@ const MAX_TICK_JITTER_MS = 5000;
 // ---------------------------------------------------------------------------
 
 describe('Scheduling with a repeat count', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   it('fires exactly the configured number of times at the configured period', async () => {
     const queue = uniqueQueue('sched-repeat');
     await createQueue(queue, EQueueType.FIFO_QUEUE);

@@ -8,24 +8,54 @@
  */
 
 import { async, ICallback, PanicError } from 'redis-smq-common';
-import { ERedisScriptName } from '../../common/scripts/registry.js';
-import { keys as redisKeys } from '../../common/redis/keys/keys.js';
-import { _fromMessage } from '../../message-manager/_/_from-message.js';
-import { _getMessages } from '../../message-manager/_/_get-message.js';
-import { MessageEnvelope } from '../../message/message-envelope.js';
-import { withShared } from '../../common/redis/connection-pool/with-shared.js';
-import { UnexpectedScriptReplyError } from '../../errors/index.js';
-import { ConsumerWorkerAbstract } from './consumer-worker-abstract.js';
-import {
-  EQueueOperationalState,
-  EQueueType,
-} from '../../../contracts/index.js';
-import { EMessagePropertyStatus } from '../../../contracts/index.js';
-import { EQueueProperty } from '../../queue-manager/types/queue-property.js';
-import { EMessageProperty } from '../../message/message-property.js';
-import { EventMultiplexer } from '../../event-bus/event-multiplexer.js';
+import { ERedisScriptName } from '../common/scripts/registry.js';
+import { keys as redisKeys } from '../common/redis/keys/keys.js';
+import { _fromMessage } from '../message-manager/_/_from-message.js';
+import { _getMessages } from '../message-manager/_/_get-message.js';
+import { MessageEnvelope } from '../message/message-envelope.js';
+import { withShared } from '../common/redis/connection-pool/with-shared.js';
+import { UnexpectedScriptReplyError } from '../errors/index.js';
+import { QueueWorkerAbstract } from './queue-worker-abstract.js';
+import { EQueueOperationalState, EQueueType } from '../../contracts/index.js';
+import { EMessagePropertyStatus } from '../../contracts/index.js';
+import { EQueueProperty } from '../queue-manager/types/queue-property.js';
+import { EMessageProperty } from '../message/message-property.js';
+import { EventMultiplexer } from '../event-bus/event-multiplexer.js';
 
-export class PublishScheduledWorker extends ConsumerWorkerAbstract {
+/**
+ * Moves due scheduled messages (delays, CRON, repeats) from the
+ * scheduled set into their destination pending queues.
+ *
+ * ## Consumer-group partitioning
+ *
+ * Under the previous per-consumer model, this worker was spawned once
+ * per `(queue, group)` pair: a PUB/SUB queue with two groups had two
+ * independent worker instances, each with `this.queueParsedParams.groupId`
+ * set to its group. That model is no longer viable — the coordinator
+ * spawns **one** worker per queue, with `this.queueParsedParams.groupId
+ * === null`, because it is the queue's worker set, not any one group's.
+ *
+ * But the Lua script's `keyQueuePending` and `keyQueuePriority` keys
+ * are per-group (see `keys.getQueueKeys`), so a single script invocation
+ * can only address one group's pending storage. The worker therefore
+ * **partitions the due messages by `consumerGroupId`** and runs the
+ * script once per group, using the per-group `groupId` derived from
+ * each message's `MessageEnvelope.consumerGroupId`.
+ *
+ * For a POINT_TO_POINT queue, every message has `consumerGroupId ===
+ * null`, so the partition produces exactly one group and the behavior
+ * is identical to the old per-queue worker.
+ *
+ * ## Events
+ *
+ * `scheduler.messagePublished` and `scheduler.messageDeadLettered` fire
+ * once per fired/dead-lettered message, with the per-group queue payload
+ * `{ queueParams, groupId }`. This preserves the payload shape the old
+ * per-group workers emitted — a subscriber that filtered on `groupId`
+ * continues to work.
+ */
+
+export class PublishScheduledWorker extends QueueWorkerAbstract {
   protected fetchMessageIds = (cb: ICallback<string[]>): void => {
     withShared((redisClient, cb) => {
       const { keyQueueScheduled } = redisKeys.getQueueKeys(
@@ -78,15 +108,64 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
     }, cb);
   };
 
+  /**
+   * Partition the due messages by `consumerGroupId` and run the
+   * scheduled-publish script once per group.
+   *
+   * Groups are processed serially. There are at most a handful per
+   * queue (one per declared PUB/SUB consumer group), so the
+   * serialization cost is negligible, and a serial order keeps the
+   * failure semantics simple: if group B fails after group A
+   * succeeded, group A's messages are already published and their
+   * events already emitted — a partial success, which is exactly what
+   * the old per-group model also produced.
+   */
   protected enqueueMessages = (
     messages: MessageEnvelope[],
     cb: ICallback,
   ): void => {
     if (!messages.length) return cb();
 
-    this.logger.debug(`Preparing to enqueue ${messages.length} messages`);
+    const byGroup = new Map<string | null, MessageEnvelope[]>();
+    for (const m of messages) {
+      const gid = m.getConsumerGroupId();
+      const bucket = byGroup.get(gid);
+      if (bucket) bucket.push(m);
+      else byGroup.set(gid, [m]);
+    }
 
-    withShared((redisClient, cb) => {
+    const groups = [...byGroup.entries()];
+
+    this.logger.debug(
+      `Partitioned ${messages.length} due scheduled messages into ` +
+        `${groups.length} group(s) for queue ` +
+        `${this.queueParsedParams.queueParams.ns}:${this.queueParsedParams.queueParams.name}`,
+    );
+
+    async.eachOf(
+      groups,
+      ([groupId, groupMessages], _index, next) => {
+        this.enqueueGroup(groupId, groupMessages, next);
+      },
+      cb,
+    );
+  };
+
+  /**
+   * Run the scheduled-publish script for one consumer group's batch of
+   * due messages.
+   *
+   * `groupId` is the partition key derived from the messages themselves
+   * — either `null` for POINT_TO_POINT, or the actual group ID for
+   * PUB/SUB. It is **not** `this.queueParsedParams.groupId`, which is
+   * always `null` under the coordinator.
+   */
+  private enqueueGroup = (
+    groupId: string | null,
+    messages: MessageEnvelope[],
+    cb: ICallback,
+  ): void => {
+    withShared((redisClient, done) => {
       const {
         keyQueueProperties,
         keyQueuePending,
@@ -98,10 +177,13 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
       } = redisKeys.getQueueKeys(
         this.queueParsedParams.queueParams.ns,
         this.queueParsedParams.queueParams.name,
-        this.queueParsedParams.groupId,
+        groupId,
       );
 
-      // Static keys that are the same for all messages in the batch
+      // Static keys that are the same for all messages in this group's
+      // batch. The per-group derivation is what makes the script
+      // correct: `keyQueuePending` and `keyQueuePriority` are the
+      // pending storages of *this* group.
       const keys: string[] = [
         keyQueueProperties,
         keyQueuePending,
@@ -122,7 +204,7 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
         EQueueType.LIFO_QUEUE,
         EQueueType.FIFO_QUEUE,
 
-        // Queue Operational State Constants (9-14) - NEW
+        // Queue Operational State Constants (9-14)
         EQueueProperty.OPERATIONAL_STATE,
         EQueueProperty.LOCK_ID,
         EQueueOperationalState.ACTIVE,
@@ -164,15 +246,16 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
 
       async.eachOf(
         messages,
-        (msg, index, done) => {
+        (msg, index, next) => {
           const messageId = msg.getId();
           this.logger.debug(
-            `Processing message ${messageId} (${index + 1}/${messages.length})`,
+            `Processing message ${messageId} (${index + 1}/${messages.length}) ` +
+              `for group ${groupId ?? '<point-to-point>'}`,
           );
 
           const ts = Date.now();
           const scheduledMessageId = msg.getId();
-          const consumerGroupId = msg.getConsumerGroupId();
+          const messageConsumerGroupId = msg.getConsumerGroupId();
           const { keyMessage: keyScheduledMessage } =
             redisKeys.getMessageKeys(scheduledMessageId);
           const nextScheduleTimestamp = msg.getNextScheduledTimestamp();
@@ -193,7 +276,8 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
           let newKeyMessage = '';
 
           if (nextScheduleTimestamp) {
-            // Repeating message: A new message is created and the original is rescheduled.
+            // Repeating message: a new message is created and the
+            // original is rescheduled.
             const newMessage = _fromMessage(msg);
             newMessage.producibleMessage.resetScheduledParams();
             const newMessageState = newMessage
@@ -207,7 +291,8 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
 
             scheduledMessageState.setLastScheduledAt(ts).incrScheduledTimes();
           } else {
-            // Simple scheduled message: The message is moved to the pending queue.
+            // Simple scheduled message: the message is moved to the
+            // pending queue.
             scheduledMessageState.setPublishedAt(ts);
           }
 
@@ -218,10 +303,15 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
           const scheduledMessagePublishedAt =
             scheduledMessageState.getPublishedAt() ?? '';
 
-          // Dynamic keys for this message
+          // Dynamic keys for this message.
           keys.push(newKeyMessage, keyScheduledMessage);
 
-          // Dynamic arguments for this message (14 parameters)
+          // Dynamic arguments for this message (14 parameters).
+          // `consumerGroupId` is the per-message group, which equals
+          // the partition key `groupId` for every message in this
+          // batch — but we read it from the message itself as the
+          // script expects, so the invariant is enforced by
+          // construction, not by trust.
           argv.push(
             newMessageId,
             newMessageJSON,
@@ -235,10 +325,10 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
             scheduledMessageCronFired,
             scheduledMessageRepeatCount,
             scheduledMessageEffectiveScheduledDelay,
-            consumerGroupId ?? '',
-            ts, // messageDeadLetteredAt
+            messageConsumerGroupId ?? '',
+            ts,
           );
-          done();
+          next();
         },
         (err) => {
           if (err) {
@@ -246,11 +336,14 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
               'Error during message processing for enqueue',
               err,
             );
-            return cb(err);
+            return done(err);
           }
+
           this.logger.debug(
-            `Executing PUBLISH_SCHEDULED_MESSAGE script for ${messages.length} messages`,
+            `Executing PUBLISH_SCHEDULED_MESSAGE script for ${messages.length} ` +
+              `message(s) in group ${groupId ?? '<point-to-point>'}`,
           );
+
           redisClient.runScript(
             ERedisScriptName.PUBLISH_SCHEDULED,
             keys,
@@ -261,21 +354,18 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
                   'Error executing publish scheduled message script',
                   err,
                 );
-                return cb(err);
+                return done(err);
               }
 
-              // ── Script-level error string ─────────────────────────────
-              // The script returns 'PUBLISH_ERROR:<failed-id>:<code>' when
-              // `publish_message` fails for a repeating-message clone. No
-              // partial results are returned in that case; the caller must
-              // not fire any events.
+              // Script-level error string: no partial results, no
+              // events fired.
               if (typeof reply === 'string') {
                 if (reply.startsWith('PUBLISH_ERROR:')) {
                   const [, failedMessageId, errorCode] = reply.split(':');
                   this.logger.error(
                     `Failed to publish repeating message ${failedMessageId}: ${errorCode}`,
                   );
-                  return cb(
+                  return done(
                     new PanicError({
                       message: `Failed to publish scheduled message: ${errorCode}`,
                     }),
@@ -285,24 +375,21 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
                 this.logger.error(
                   `Script execution returned an error: ${reply}`,
                 );
-                return cb(
+                return done(
                   new PanicError({
                     message: `PUBLISH_SCHEDULED_MESSAGE script failed: ${reply}`,
                   }),
                 );
               }
 
-              // Reply shape: { published_ids, dead_lettered_ids }
-              // Both are flat arrays of message IDs. ioredis may collapse an
-              // empty Lua table to `null` or `[]`; normalize both slots
-              // defensively so a script that returns `{}, {}` (queue is
-              // STOPPED / LOCKED) is treated as "zero published, zero
-              // dead-lettered" rather than as an error.
+              // Reply shape: { published_ids, dead_lettered_ids }.
+              // ioredis may collapse an empty Lua table to `null` or
+              // `[]`; normalize both slots defensively.
               if (!Array.isArray(reply) || reply.length !== 2) {
                 this.logger.error(
                   `Script execution returned unexpected response: ${String(reply)}`,
                 );
-                return cb(
+                return done(
                   new UnexpectedScriptReplyError({ metadata: { reply } }),
                 );
               }
@@ -315,17 +402,11 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
                 ? rawDeadLettered
                 : [];
 
-              // ── Accounting ─────────────────────────────────────────────
-              // Each input message takes exactly one of the two branches
-              // (published or dead-lettered). A shortfall means the script
-              // observed a message that was no longer in `keyQueueScheduled`
-              // — most likely a concurrent delete between `fetchMessages`
-              // and the script running. That is expected under race, so it
-              // is warned but not failed.
               const accounted = publishedIds.length + deadLetteredIds.length;
               if (accounted !== messages.length) {
                 this.logger.warn(
                   `Script processed ${accounted}/${messages.length} scheduled messages ` +
+                    `for group ${groupId ?? '<point-to-point>'} ` +
                     `(published=${publishedIds.length}, deadLettered=${deadLetteredIds.length}). ` +
                     `Some messages may have been deleted concurrently.`,
                 );
@@ -334,33 +415,42 @@ export class PublishScheduledWorker extends ConsumerWorkerAbstract {
               if (deadLetteredIds.length > 0) {
                 this.logger.warn(
                   `Dead-lettered ${deadLetteredIds.length} scheduled message(s) ` +
-                    `because their target consumer group no longer exists.`,
+                    `for group ${groupId ?? '<point-to-point>'} because their target ` +
+                    `consumer group no longer exists.`,
                 );
               }
 
               if (publishedIds.length > 0) {
                 this.logger.info(
-                  `Successfully published ${publishedIds.length} scheduled message(s).`,
+                  `Successfully published ${publishedIds.length} scheduled message(s) ` +
+                    `for group ${groupId ?? '<point-to-point>'}.`,
                 );
               }
 
-              // ── Per-message events ─────────────────────────────────────
+              // The per-event queue payload carries the per-group groupId,
+              // not the coordinator's `null`. This preserves the payload
+              // shape emitted by the old per-group workers.
+              const eventQueue = {
+                queueParams: this.queueParsedParams.queueParams,
+                groupId,
+              };
+
               for (const id of publishedIds) {
                 EventMultiplexer.publish(
                   'scheduler.messagePublished',
                   id,
-                  this.queueParsedParams,
+                  eventQueue,
                 );
               }
               for (const id of deadLetteredIds) {
                 EventMultiplexer.publish(
                   'scheduler.messageDeadLettered',
                   id,
-                  this.queueParsedParams,
+                  eventQueue,
                 );
               }
 
-              cb();
+              done();
             },
           );
         },

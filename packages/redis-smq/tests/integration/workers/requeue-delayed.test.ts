@@ -7,8 +7,7 @@
  * LICENSE file in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
-import { randomUUID } from 'node:crypto';
+import { beforeEach, describe, expect, it } from 'vitest';
 import type { ICallback } from 'redis-smq-common';
 import {
   EMessagePropertyStatus,
@@ -17,8 +16,8 @@ import {
   type IQueueParams,
   RedisSMQ,
 } from '../../../src/index.js';
-import { RequeueDelayedWorker } from '../../../src/core/consumer/workers/requeue-delayed.worker.js';
-import { RequeueImmediateWorker } from '../../../src/core/consumer/workers/requeue-immediate.worker.js';
+import { RequeueDelayedWorker } from '../../../src/core/workers/requeue-delayed.worker.js';
+import { RequeueImmediateWorker } from '../../../src/core/workers/requeue-immediate.worker.js';
 import {
   expectMessageStatus,
   waitForMessageStatus,
@@ -28,6 +27,7 @@ import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { redisConfig, testConfig } from '../../helpers/config/test-config.js';
 import { deferred } from '../../helpers/async/deferred.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for `RequeueDelayedWorker`.
@@ -207,7 +207,6 @@ function makeImmediateWorker(queue: IQueueParams): RequeueImmediateWorker {
     redisConfig,
     queueParsedParams: { queueParams: queue, groupId: null },
     loggerContext: { namespaces: [`test:${queue.ns}/${queue.name}`] },
-    consumerId: randomUUID(),
   });
 }
 
@@ -223,7 +222,6 @@ function makeDelayedWorker(queue: IQueueParams): RequeueDelayedWorker {
     redisConfig,
     queueParsedParams: { queueParams: queue, groupId: null },
     loggerContext: { namespaces: [`test:${queue.ns}/${queue.name}`] },
-    consumerId: randomUUID(),
   });
 }
 
@@ -267,6 +265,10 @@ async function driveToUnackDelaying(
 // ---------------------------------------------------------------------------
 
 describe('RequeueDelayedWorker', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   // -------------------------------------------------------------------------
   // Positive: the delay elapses and the message moves
   // -------------------------------------------------------------------------

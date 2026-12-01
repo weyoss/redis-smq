@@ -8,13 +8,12 @@
  */
 
 import { createLogger, ILogger } from 'redis-smq-common';
-import { WorkerAbstract } from '../../common/workers/worker-abstract.js';
-import { IQueueWorkerPayload } from '../types/queue-worker.js';
+import { WorkerAbstract } from '../common/workers/worker-abstract.js';
+import { IQueueWorkerPayload } from './types/queue-worker.js';
 
-export abstract class ConsumerWorkerAbstract extends WorkerAbstract {
+export abstract class QueueWorkerAbstract extends WorkerAbstract {
   protected queueParsedParams;
   protected loggerContext;
-  protected consumerId;
   protected override logger: ILogger;
 
   constructor(payload: IQueueWorkerPayload) {
@@ -23,10 +22,9 @@ export abstract class ConsumerWorkerAbstract extends WorkerAbstract {
       ...payload.loggerContext.namespaces,
       this.constructor.name,
     ]);
-    const { loggerContext, queueParsedParams, consumerId } = payload;
+    const { loggerContext, queueParsedParams } = payload;
     this.queueParsedParams = queueParsedParams;
     this.loggerContext = loggerContext;
-    this.consumerId = consumerId;
     this.logger.debug(`Queue worker ${this.constructor.name} initialized.`);
   }
 }

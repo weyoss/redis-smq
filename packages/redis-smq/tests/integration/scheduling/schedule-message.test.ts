@@ -7,10 +7,11 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { EQueueType, type IQueueParams, RedisSMQ } from '../../../src/index.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for the scheduled-message state.
@@ -78,6 +79,10 @@ async function produceScheduledMessage(
 // ---------------------------------------------------------------------------
 
 describe('Scheduling a message', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   // -------------------------------------------------------------------------
   // Delay
   // -------------------------------------------------------------------------

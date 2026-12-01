@@ -23,6 +23,7 @@ import { EventBus } from '../core/event-bus/index.js';
 import { EventMultiplexer } from '../core/event-bus/event-multiplexer.js';
 import { ConfigSync } from '../core/config-manager/config-sync.js';
 import { Config } from '../core/common/redis/config.js';
+import { Coordinator } from '../core/workers/coordinator.js';
 
 /**
  * Manages RedisSMQ system lifecycle (initialization and shutdown).
@@ -186,6 +187,9 @@ export class LifecycleManager {
           (cb: ICallback) => {
             Cluster.run(cb);
           },
+          (cb: ICallback) => {
+            Coordinator.run(cb);
+          },
         ],
         (err) => {
           if (err) {
@@ -235,6 +239,12 @@ export class LifecycleManager {
       // single failing teardown cannot leave later resources un-shutdown.
       async.series(
         [
+          (cb: ICallback) => {
+            Coordinator.shutdown((err) => {
+              if (err) errors.push(err);
+              cb();
+            });
+          },
           (cb: ICallback) =>
             Cluster.shutdown((err) => {
               if (err) errors.push(err);
@@ -350,6 +360,11 @@ export class LifecycleManager {
     const errors: Error[] = [];
     async.series(
       [
+        (cb: ICallback) =>
+          Coordinator.shutdown((err) => {
+            if (err) errors.push(err);
+            cb();
+          }),
         (d: ICallback) =>
           Cluster.shutdown((err) => {
             if (err) errors.push(err);

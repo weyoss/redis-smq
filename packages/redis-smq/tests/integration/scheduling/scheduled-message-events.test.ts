@@ -7,7 +7,7 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EMessagePropertyStatus,
   EQueueDeliveryModel,
@@ -21,6 +21,7 @@ import { getEventBus } from '../../helpers/events/event-bus.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for the producer/scheduler event taxonomy around
@@ -57,6 +58,10 @@ async function setupCapture<K extends keyof TRedisSMQEvent>(
 // ---------------------------------------------------------------------------
 
 describe('scheduled message firing events', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   // -------------------------------------------------------------------------
   // Main contract: three events across produce time and fire time
   // -------------------------------------------------------------------------
@@ -282,11 +287,10 @@ describe('scheduled message firing events', () => {
       expect(schedulerDeadLettered.captured).toHaveLength(1);
       expect(schedulerPublished.captured).toHaveLength(0);
 
-      // Payload shape. Note `groupId: null` — the scheduler worker is
-      // queue-scoped, not consumer-group-scoped.
+      // Payload shape
       const [dlId, dlQueue] = schedulerDeadLettered.captured[0];
       expect(dlId).toBe(id);
-      expect(dlQueue).toEqual({ queueParams: queue, groupId: null });
+      expect(dlQueue).toEqual({ queueParams: queue, groupId: 'g1' });
 
       // Producer events unchanged from produce-time.
       expect(producerPublished.captured).toHaveLength(0);

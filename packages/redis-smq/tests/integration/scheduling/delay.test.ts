@@ -7,7 +7,7 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EMessagePropertyStatus,
   EQueueType,
@@ -17,6 +17,7 @@ import { waitForMessageStatus } from '../../helpers/assertions/message-status.js
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for the `setScheduledDelay` parameter.
@@ -90,6 +91,10 @@ const MAX_OVERHEAD_MS = 10_000;
 // ---------------------------------------------------------------------------
 
 describe('Scheduling with a delay', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   // -------------------------------------------------------------------------
   // Positive: the delay elapses and the message moves
   // -------------------------------------------------------------------------

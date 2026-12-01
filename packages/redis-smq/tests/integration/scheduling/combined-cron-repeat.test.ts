@@ -7,12 +7,13 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { EQueueType, RedisSMQ } from '../../../src/index.js';
 import { waitFor } from '../../helpers/assertions/wait-for.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for combined CRON and REPEAT scheduling.
@@ -120,6 +121,10 @@ const GAP_LABELS: readonly string[] = [
 // ---------------------------------------------------------------------------
 
 describe('Scheduling with CRON + REPEAT', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   it('alternates CRON firings and repeat cycles, resetting the repeat counter on each CRON', async () => {
     const queue = uniqueQueue('sched-cron-repeat');
     await createQueue(queue, EQueueType.FIFO_QUEUE);

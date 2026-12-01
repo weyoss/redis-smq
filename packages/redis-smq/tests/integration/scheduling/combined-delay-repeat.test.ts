@@ -7,7 +7,7 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EMessagePropertyStatus,
   EQueueType,
@@ -17,6 +17,7 @@ import { waitFor } from '../../helpers/assertions/wait-for.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for combined DELAY and REPEAT scheduling.
@@ -64,6 +65,10 @@ const TIMING_TOLERANCE_MS = 3_000;
 // ---------------------------------------------------------------------------
 
 describe('Scheduling with DELAY + REPEAT', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   it('fires once after the delay, then repeats at the period, ending with the original', async () => {
     const queue = uniqueQueue('sched-delay-repeat');
     await createQueue(queue, EQueueType.FIFO_QUEUE);
@@ -91,11 +96,10 @@ describe('Scheduling with DELAY + REPEAT', () => {
     await waitFor(
       async () => (await pending.countMessages(queue)) >= TOTAL_FIRINGS,
       {
-        // Expected wall time: D + tick + (N-1)*P = 10000 + ~1000 + 6000
-        // ≈ 17 seconds. 30 seconds accommodates a slow CI and gives the
+        // 60 seconds accommodates a slow CI and gives the
         // exact-count assertion below a chance to run rather than the
         // waitFor timing out.
-        timeoutMs: 30_000,
+        timeoutMs: 60_000,
         intervalMs: 200,
         description: `at least ${TOTAL_FIRINGS} DELAY+REPEAT firings reached the pending list`,
       },

@@ -7,10 +7,11 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { EQueueType, RedisSMQ } from '../../../src/index.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for reading the scheduled list.
@@ -51,6 +52,10 @@ const DELAYS_MS = [30_000, 60_000, 90_000] as const;
 // ---------------------------------------------------------------------------
 
 describe('Listing scheduled messages', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   it('returns the scheduled messages in score order with a consistent count', async () => {
     const queue = uniqueQueue('list-scheduled');
     await createQueue(queue, EQueueType.FIFO_QUEUE);

@@ -8,22 +8,19 @@
  */
 
 import { async, ICallback } from 'redis-smq-common';
-import { ERedisScriptName } from '../../common/scripts/registry.js';
-import { keys as redisKeys } from '../../common/redis/keys/keys.js';
-import { _getMessages } from '../../message-manager/_/_get-message.js';
-import { MessageEnvelope } from '../../message/message-envelope.js';
-import { withShared } from '../../common/redis/connection-pool/with-shared.js';
-import { UnexpectedScriptReplyError } from '../../errors/index.js';
-import { ConsumerWorkerAbstract } from './consumer-worker-abstract.js';
-import {
-  EQueueOperationalState,
-  EQueueType,
-} from '../../../contracts/index.js';
-import { EMessagePropertyStatus } from '../../../contracts/index.js';
-import { EQueueProperty } from '../../queue-manager/types/queue-property.js';
-import { EMessageProperty } from '../../message/message-property.js';
+import { ERedisScriptName } from '../common/scripts/registry.js';
+import { keys as redisKeys } from '../common/redis/keys/keys.js';
+import { _getMessages } from '../message-manager/_/_get-message.js';
+import { MessageEnvelope } from '../message/message-envelope.js';
+import { withShared } from '../common/redis/connection-pool/with-shared.js';
+import { UnexpectedScriptReplyError } from '../errors/index.js';
+import { QueueWorkerAbstract } from './queue-worker-abstract.js';
+import { EQueueOperationalState, EQueueType } from '../../contracts/index.js';
+import { EMessagePropertyStatus } from '../../contracts/index.js';
+import { EQueueProperty } from '../queue-manager/types/queue-property.js';
+import { EMessageProperty } from '../message/message-property.js';
 
-export class RequeueImmediateWorker extends ConsumerWorkerAbstract {
+export class RequeueImmediateWorker extends QueueWorkerAbstract {
   protected fetchMessageIds = (cb: ICallback<string[]>): void => {
     withShared((redisClient, cb) => {
       const { keyQueueRequeued } = redisKeys.getQueueKeys(

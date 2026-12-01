@@ -7,7 +7,7 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EMessagePropertyStatus,
   EQueueType,
@@ -18,6 +18,7 @@ import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
 import bluebird from 'bluebird';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for the `setScheduledCRON` parameter.
@@ -87,6 +88,10 @@ const TARGET_FIRINGS = 3;
 // ---------------------------------------------------------------------------
 
 describe('Scheduling with a CRON expression', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   it('fires repeatedly at the CRON interval and keeps the original scheduled', async () => {
     const queue = uniqueQueue('sched-cron');
     await createQueue(queue, EQueueType.FIFO_QUEUE);

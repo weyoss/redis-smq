@@ -7,18 +7,15 @@
  * in the root directory of this source tree.
  */
 
-import path from 'path';
 import {
   CallbackEmptyReplyError,
   CallbackInvalidReplyError,
-  env,
   ICallback,
   ILogger,
   IRedisClient,
   PanicError,
   Runnable,
   Timer,
-  WorkerCluster,
 } from 'redis-smq-common';
 import { ERedisScriptName } from '../common/scripts/registry.js';
 import { keys as redisKeys } from '../common/redis/keys/keys.js';
@@ -32,8 +29,6 @@ import { Pool } from '../common/redis/connection-pool/pool.js';
 import { _subscribeConsumer } from './_/_subscribe-consumer.js';
 import { _unsubscribeConsumer } from './_/_unsubscribe-consumer.js';
 import { IConsumerContext } from './types/consumer-context.js';
-import { IQueueWorkerPayload } from './types/queue-worker.js';
-import { Config } from '../common/redis/config.js';
 import {
   EMessageDeadLetterCause,
   EMessagePropertyStatus,
@@ -114,8 +109,6 @@ export interface IMessageHandlerOptions {
   nextFn?: (() => void) | null;
 }
 
-const WORKERS_DIR = path.resolve(env.getCurrentDir(), './workers');
-
 export class MessageHandler extends Runnable<TMessageHandlerEvent> {
   protected readonly consumerContext: IConsumerContext;
   protected readonly config: IRedisSMQParsedConfig;
@@ -126,7 +119,6 @@ export class MessageHandler extends Runnable<TMessageHandlerEvent> {
   protected dequeueMessage: DequeueMessage | null = null;
   protected acknowledgementPipeline: AcknowledgementPipeline | null = null;
   protected messageConsumer: MessageConsumer | null = null;
-  protected queueWorkerCluster: WorkerCluster | null = null;
   protected redisClient: IRedisClient | null = null;
   protected timer: Timer;
 
@@ -188,56 +180,6 @@ export class MessageHandler extends Runnable<TMessageHandlerEvent> {
     this.emit('error', err, this.consumerContext.consumerId, this.queue);
     super.handleError(err);
   }
-
-  protected runWorkerCluster = (cb: ICallback): void => {
-    const redisClient = this.getRedisClient();
-    if (redisClient instanceof Error) {
-      return cb(redisClient);
-    }
-
-    const { keyQueueWorkersLock } = redisKeys.getQueueKeys(
-      this.queue.queueParams.ns,
-      this.queue.queueParams.name,
-      this.queue.groupId,
-    );
-    this.queueWorkerCluster = new WorkerCluster(
-      redisClient,
-      this.logger,
-      keyQueueWorkersLock,
-    );
-    this.queueWorkerCluster.on('workerCluster.error', (err) =>
-      this.handleError(err),
-    );
-    this.queueWorkerCluster.loadFromDir<IQueueWorkerPayload>(
-      WORKERS_DIR,
-      {
-        config: this.config,
-        redisConfig: Config.getConfig(),
-        queueParsedParams: this.queue,
-        loggerContext: {
-          namespaces: this.logger.getNamespaces(),
-        },
-        consumerId: this.consumerContext.consumerId,
-      },
-      (err) => {
-        if (err) return cb(err);
-
-        // This operation may hang on forever as
-        // the callback is invoked only when a lock is acquired
-        this.queueWorkerCluster?.run(() => void 0);
-        cb();
-      },
-    );
-  };
-
-  protected shutdownWorkerCluster = (cb: ICallback): void => {
-    if (this.queueWorkerCluster) {
-      this.queueWorkerCluster.shutdown(() => {
-        this.queueWorkerCluster = null;
-        cb();
-      });
-    } else cb();
-  };
 
   /**
    * A factory for DequeueMessage. The blocking flags follow the handler's
@@ -311,7 +253,6 @@ export class MessageHandler extends Runnable<TMessageHandlerEvent> {
         this.dequeueMessage.on('nextMessage', this.onMessageNext);
         this.dequeueMessage.run(cb);
       },
-      this.runWorkerCluster,
       (cb: ICallback) => {
         if (this.autoDequeue) {
           this.dequeue();
@@ -324,7 +265,6 @@ export class MessageHandler extends Runnable<TMessageHandlerEvent> {
   protected override goingDown(): ((cb: ICallback) => void)[] {
     return [
       (cb: ICallback) => this.timer.shutdown(cb),
-      this.shutdownWorkerCluster,
 
       // stop dequeuing messages
       (cb: ICallback) => {

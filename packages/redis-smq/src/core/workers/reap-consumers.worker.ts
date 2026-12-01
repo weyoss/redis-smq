@@ -8,17 +8,17 @@
  */
 
 import { async, ICallback } from 'redis-smq-common';
-import { _getQueueConsumerIds } from '../../queue-manager/_/_get-queue-consumer-ids.js';
-import { MessageUnacknowledger } from '../message-unacknowledger.js';
-import { withShared } from '../../common/redis/connection-pool/with-shared.js';
-import { _deleteEphemeralConsumerGroup } from '../_/_delete-ephemeral-consumer-group.js';
-import { ConsumerWorkerAbstract } from './consumer-worker-abstract.js';
-import { _isConsumerAlive } from '../_/_is-consumer-alive.js';
-import { Consumer } from '../consumer.js';
-import { _unsubscribeConsumer } from '../_/_unsubscribe-consumer.js';
-import { EMessageUnacknowledgementCause } from '../../../contracts/index.js';
+import { _getQueueConsumerIds } from '../queue-manager/_/_get-queue-consumer-ids.js';
+import { MessageUnacknowledger } from '../consumer/message-unacknowledger.js';
+import { withShared } from '../common/redis/connection-pool/with-shared.js';
+import { _deleteEphemeralConsumerGroup } from '../consumer/_/_delete-ephemeral-consumer-group.js';
+import { QueueWorkerAbstract } from './queue-worker-abstract.js';
+import { _isConsumerAlive } from '../consumer/_/_is-consumer-alive.js';
+import { Consumer } from '../consumer/consumer.js';
+import { _unsubscribeConsumer } from '../consumer/_/_unsubscribe-consumer.js';
+import { EMessageUnacknowledgementCause } from '../../contracts/index.js';
 
-export class ReapConsumersWorker extends ConsumerWorkerAbstract {
+export class ReapConsumersWorker extends QueueWorkerAbstract {
   /**
    * Creates a MessageUnacknowledger instance for a specific consumer.
    * The reaper uses non-batch mode since it's dealing with offline consumers.
@@ -161,9 +161,7 @@ export class ReapConsumersWorker extends ConsumerWorkerAbstract {
           return connCb(err);
         }
 
-        const consumers = (consumerIds || []).filter(
-          (i) => i !== this.consumerId,
-        );
+        const consumers = consumerIds || [];
         if (consumers.length === 0) {
           return connCb();
         }

@@ -7,20 +7,20 @@
  * in the root directory of this source tree.
  */
 
-import { ConsumerWorkerAbstract } from './consumer-worker-abstract.js';
+import { QueueWorkerAbstract } from './queue-worker-abstract.js';
 import { async, ICallback } from 'redis-smq-common';
-import { _getQueueState } from '../../queue-state-manager/_/_get-queue-state.js';
-import { withShared } from '../../common/redis/connection-pool/with-shared.js';
-import { PurgeQueueJobManager } from '../../common/background-jobs/jobs/purge-queue/purge-queue-job-manager.js';
-import { _unlockQueue } from '../../queue-state-manager/_/_unlock-queue.js';
+import { _getQueueState } from '../queue-state-manager/_/_get-queue-state.js';
+import { withShared } from '../common/redis/connection-pool/with-shared.js';
+import { PurgeQueueJobManager } from '../common/background-jobs/jobs/purge-queue/purge-queue-job-manager.js';
+import { _unlockQueue } from '../queue-state-manager/_/_unlock-queue.js';
 import {
   EQueueOperationalState,
   EQueueStateLockOwner,
   ESystemStateTransitionReason,
   IQueueStateTransition,
-} from '../../../contracts/index.js';
+} from '../../contracts/index.js';
 
-export class RecoverOrphanedQueueLockWorker extends ConsumerWorkerAbstract {
+export class RecoverOrphanedQueueLockWorker extends QueueWorkerAbstract {
   override work(cb: ICallback) {
     withShared((client, cb) => {
       const queue = this.queueParsedParams.queueParams;

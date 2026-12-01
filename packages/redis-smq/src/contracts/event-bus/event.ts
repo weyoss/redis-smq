@@ -441,12 +441,7 @@ export type TSchedulerEvent = {
    *   scheduled message, this is the ID of the still-scheduled
    *   original, not the ID of a clone. A clone is only created for a
    *   successful firing, and there is no successful firing here.
-   * @param queue - The destination queue. `groupId` is `null` —
-   *   the scheduler worker is queue-scoped, not consumer-group-scoped,
-   *   and for a PUB/SUB queue the original group has already been
-   *   deleted by the time this event fires. Callers that need the
-   *   original group can read it from the message's
-   *   `consumerGroupId` field, which remains on the message hash.
+   * @param queue - The destination queue.
    */
   'scheduler.messageDeadLettered': (
     messageId: string,

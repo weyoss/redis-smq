@@ -7,7 +7,7 @@
  * in the root directory of this source tree.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EMessagePropertyStatus,
   EQueueType,
@@ -17,6 +17,7 @@ import { waitFor } from '../../helpers/assertions/wait-for.js';
 import { createQueue, uniqueQueue } from '../../helpers/factories/queue.js';
 import { startProducer } from '../../helpers/factories/producer.js';
 import { startScheduleWorker } from '../../helpers/workers/schedule-worker.js';
+import { shutdownCoordinator } from '../../helpers/workers/coordinator.js';
 
 /**
  * Integration tests for combined DELAY + CRON + REPEAT scheduling.
@@ -120,6 +121,10 @@ const GAP_LABELS: readonly string[] = [
 // ---------------------------------------------------------------------------
 
 describe('Scheduling with DELAY + CRON + REPEAT', () => {
+  beforeEach(async () => {
+    await shutdownCoordinator();
+  });
+
   it('applies the delay once, then alternates CRON cycles and repeats', async () => {
     const queue = uniqueQueue('sched-delay-cron-repeat');
     await createQueue(queue, EQueueType.FIFO_QUEUE);

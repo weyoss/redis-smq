@@ -1,3 +1,12 @@
+/*
+ * Copyright (c)
+ * Weyoss <weyoss@outlook.com>
+ * https://github.com/weyoss
+ *
+ * This source code is licensed under the MIT license found in the LICENSE file
+ * in the root directory of this source tree.
+ */
+
 /**
  * Re-apply the test-wide runtime defaults.
  *
@@ -42,6 +51,7 @@
 import { BackoffConfig } from 'redis-smq-common';
 import { RedisSMQ } from '../../../src/index.js';
 import { testConfig } from './test-config.js';
+import { CoordinatorConfig } from '../../../src/core/workers/coordinator-config.js';
 
 // ---------------------------------------------------------------------------
 // Exported defaults
@@ -144,4 +154,21 @@ export async function applyTestDefaults(): Promise<void> {
 
   // 4. Backoff config (shared with redis-smq-common).
   BackoffConfig.setDefaultConfig(TEST_BACKOFF_CONFIG);
+
+  // The coordinator is enabled by default with one worker of each type
+  // per queue. Tests that exercise the coordinator's own behavior rely on
+  // that; tests that construct their own worker instances (scheduling,
+  // workers/) override it to `enabled: false` in their own `beforeEach`
+  // so the coordinator does not race their manual workers on the same
+  // scheduled/delayed/requeued list.
+  //
+  // `reset()` first so a previous test's overrides do not leak; the
+  // `setConfig` below restores the default one-worker-per-type cadence.
+  CoordinatorConfig.reset();
+  CoordinatorConfig.setConfig({
+    scheduledPublisher: 1000,
+    delayedRequeuer: 1000,
+    immediateRequeuer: 1000,
+    reaper: 1000,
+  });
 }

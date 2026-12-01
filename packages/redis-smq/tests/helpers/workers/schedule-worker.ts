@@ -7,9 +7,8 @@
  * in the root directory of this source tree.
  */
 
-import { randomUUID } from 'node:crypto';
 import type { IQueueParams } from '../../../src/index.js';
-import { PublishScheduledWorker } from '../../../src/core/consumer/workers/publish-scheduled.worker.js';
+import { PublishScheduledWorker } from '../../../src/core/workers/publish-scheduled.worker.js';
 import { redisConfig, testConfig } from '../config/test-config.js';
 import bluebird from 'bluebird';
 
@@ -33,7 +32,6 @@ export async function startScheduleWorker(queue: IQueueParams): Promise<void> {
     redisConfig,
     queueParsedParams: { queueParams: queue, groupId: null },
     loggerContext: { namespaces: [`schedule-worker:${key}`] },
-    consumerId: randomUUID(),
   };
 
   const worker = bluebird.promisifyAll(new PublishScheduledWorker(options));
