@@ -22,7 +22,8 @@ import { withOptionalCallback } from '../async/with-optional-callback.js';
  * Features:
  * - `goingUp()` / `goingDown()` hooks returning callback-based tasks (executed in series)
  * - Safe concurrent `run()` / `shutdown()` / `ensureIsOperational()` calls
- * - Automatic abort of startup when shutdown is requested
+ * - Overlapping opposite transitions wait for the in-flight transition to commit,
+ *   then start (run while going down waits for DOWN; shutdown while going up waits for UP)
  *
  * @template Event - The type of events that the Runnable class can emit.
  *
@@ -41,6 +42,11 @@ export abstract class Runnable<
   private waitingForUpCallbacks: ICallback<void>[] = [];
   /** Callbacks waiting for the Runnable to finish shutting down */
   private waitingForDownCallbacks: ICallback<void>[] = [];
+
+  /** shutdown() arrived while going up — run it after UP is committed */
+  private pendingShutdown = false;
+  /** run() arrived while going down — run it after DOWN is committed */
+  private pendingRun = false;
 
   protected constructor(forceShutdownOnError = true) {
     super();
@@ -88,8 +94,20 @@ export abstract class Runnable<
       this.flushWaitingForUp(err);
       return;
     }
+    this.pendingRun = false;
     this.flushWaitingForUp();
     this.logger.debug(`Up and running`);
+
+    if (!this.pendingShutdown) return;
+    this.pendingShutdown = false;
+
+    if (!this.lifecycle.goingDown()) {
+      this.flushWaitingForDown(
+        new Error('Cannot initiate shutdown – invalid state transition'),
+      );
+      return;
+    }
+    this.executeGoingDownTasks();
   }
 
   /**
@@ -97,9 +115,23 @@ export abstract class Runnable<
    */
   protected finalizeDown(): void {
     this.lifecycle.commit(); // safe / idempotent
-    this.flushWaitingForUp(new Error('Runnable has been shut down'));
+    this.pendingShutdown = false;
     this.flushWaitingForDown();
     this.logger.debug(`Completely shut down`);
+
+    if (this.pendingRun) {
+      this.pendingRun = false;
+      if (!this.lifecycle.goingUp()) {
+        this.flushWaitingForUp(
+          new Error('Cannot initiate startup – invalid state transition'),
+        );
+        return;
+      }
+      this.executeGoingUpTasks();
+      return;
+    }
+
+    this.flushWaitingForUp(new Error('Runnable has been shut down'));
   }
 
   /**
@@ -170,15 +202,28 @@ export abstract class Runnable<
 
     async.series(tasks, (err) => {
       if (!this.isGoingUp()) {
-        return this.flushWaitingForUp(
+        this.pendingRun = false;
+        this.flushWaitingForUp(
           new OperationAbortedError({ message: 'Startup aborted by shutdown' }),
         );
+        if (this.pendingShutdown) {
+          this.pendingShutdown = false;
+          this.executeGoingDownTasks();
+        }
+        return;
       }
 
       if (err) {
         this.lifecycle.rollback();
+        this.pendingRun = false;
         this.flushWaitingForUp(err);
-        if (this.forceShutdownOnError) this.executeGoingDownTasks();
+        if (this.forceShutdownOnError) {
+          this.pendingShutdown = false;
+          this.executeGoingDownTasks();
+        } else if (this.pendingShutdown) {
+          this.pendingShutdown = false;
+          this.flushWaitingForDown();
+        }
         return;
       }
 
@@ -263,7 +308,7 @@ export abstract class Runnable<
    * **State Transitions:**
    * - If the instance is already running (`isRunning()`), the callback is called immediately with no error.
    * - If the instance is already going up, the callback is queued to be called when startup completes.
-   * - If the instance is going down, an error is returned as startup cannot proceed during shutdown.
+   * - If the instance is going down, the callback is queued and startup begins after shutdown commits to DOWN.
    * - If the instance is down, the startup process begins and the callback will be called when startup completes or fails.
    *
    * **Error Handling:**
@@ -304,8 +349,12 @@ export abstract class Runnable<
       if (this.isRunning()) return callback(null);
       if (this.isGoingUp())
         return void this.waitingForUpCallbacks.push(callback);
-      if (this.isGoingDown())
-        return callback(new Error('Cannot run: shutdown is in progress'));
+
+      if (this.isGoingDown()) {
+        this.pendingRun = true;
+        this.waitingForUpCallbacks.push(callback);
+        return;
+      }
 
       if (!this.lifecycle.goingUp()) {
         return callback(
@@ -326,14 +375,14 @@ export abstract class Runnable<
    *
    * **State Transitions:**
    * - **If the instance is starting up (`isGoingUp()`)**:
-   *   - Startup is aborted (rolled back)
-   *   - All pending startup callbacks receive an `AbortError`
-   *   - Shutdown tasks are executed immediately
+   *   - Startup is allowed to finish (commit to UP)
+   *   - Shutdown is then started from the UP state
+   *   - Pending `run()` callbacks resolve successfully once UP is reached
    * - **If the instance is fully running (`isUp()`)**:
    *   - The instance transitions to going down state
    *   - Shutdown tasks are executed
    *   - Once complete, the instance transitions to down state
-   * - **If already down or going down**:
+   * - **If already going down**:
    *   - No action is taken, but callbacks are queued to be called when shutdown completes
    * - **If not operational**:
    *   - Success is returned immediately (already down)
@@ -372,9 +421,9 @@ export abstract class Runnable<
    * await runnable.shutdown();
    * console.log('Shutdown complete');
    *
-   * // Shutdown during startup
-   * runnable.run(); // Starts async startup
-   * await runnable.shutdown(); // Aborts startup and shuts down
+   * // Shutdown during startup waits for UP, then shuts down
+   * runnable.run();
+   * await runnable.shutdown();
    *
    * // Multiple shutdown calls are safe
    * runnable.shutdown(() => console.log('First'));
@@ -389,21 +438,16 @@ export abstract class Runnable<
 
       if (this.isGoingDown()) return; // callback will be called from finalizeDown
 
+      if (this.isGoingUp()) {
+        this.pendingShutdown = true;
+        return;
+      }
+
       if (!this.isOperational()) {
         this.flushWaitingForDown(); // already down → success
         return;
       }
 
-      if (this.isGoingUp()) {
-        this.lifecycle.rollback();
-        this.flushWaitingForUp(
-          new OperationAbortedError({ message: 'Startup aborted by shutdown' }),
-        );
-        this.executeGoingDownTasks();
-        return;
-      }
-
-      // Fully running
       if (!this.lifecycle.goingDown()) {
         this.flushWaitingForDown(
           new Error('Cannot initiate shutdown – invalid state transition'),
@@ -422,7 +466,7 @@ export abstract class Runnable<
    * - If the instance is running (`isRunning()`), the callback is called immediately.
    * - If the instance is going up (`isGoingUp()`), the callback is queued to be called when startup completes.
    * - If the instance is down (`isDown()`), it initiates startup and calls the callback when ready.
-   * - If the instance is going down (`isGoingDown()`), an error is returned as operation cannot be ensured during shutdown.
+   * - If the instance is going down (`isGoingDown()`), the callback is queued and startup begins after shutdown commits to DOWN.
    *
    * This is useful for methods that need the component to be ready before performing operations,
    * automatically starting it if it's not already running.
@@ -434,13 +478,11 @@ export abstract class Runnable<
    *
    * @param {ICallback<void>} [cb] - Optional callback function to be called when the instance is operational.
    *   - If no error occurs, the callback is called with `null` (or no arguments).
-   *   - If the instance is shutting down, an `AbortError` is passed.
    *   - If startup fails, the error is passed.
    *   - If not provided, the method returns a Promise that resolves when operational or rejects with any error.
    * @returns {Promise<void> | void} - Returns a Promise if no callback is provided, otherwise returns void.
    *
-   * @throws {OperationAbortedError} When called while the instance is shutting down.
-   * @throws {Error} Any error that occurs during startup if the instance was down.
+   * @throws {Error} Any error that occurs during startup if the instance was down or shutting down.
    *
    * @example
    * ```typescript
@@ -478,20 +520,7 @@ export abstract class Runnable<
   ensureIsOperational(cb: ICallback): void;
   ensureIsOperational(cb?: ICallback): Promise<void> | void {
     return withOptionalCallback(cb, (callback) => {
-      if (this.isGoingDown()) {
-        return callback(
-          new OperationAbortedError({ message: 'Shutdown in progress' }),
-        );
-      }
-      if (this.isRunning()) {
-        return callback(null);
-      }
-      if (this.isGoingUp()) {
-        this.waitingForUpCallbacks.push((err) => callback(err));
-        return;
-      }
-
-      // Fully down → just start it (run() will call the callback when ready)
+      if (this.isRunning()) return callback(null);
       this.run(callback);
     });
   }
