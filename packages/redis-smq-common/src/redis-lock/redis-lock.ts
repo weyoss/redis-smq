@@ -87,6 +87,7 @@ export class RedisLock extends Runnable<TLockerEvent> {
     ttl: number,
     retryOnFail = false,
     autoExtend = false,
+    autoExtendInterval?: number,
   ) {
     super();
     this.lockKey = lockKey;
@@ -95,8 +96,30 @@ export class RedisLock extends Runnable<TLockerEvent> {
       throw new Error(`Lock TTL is too small`);
     }
     this.ttl = ttl;
+
     if (autoExtend) {
-      this.autoExtendInterval = Math.floor(ttl / 3);
+      const interval = autoExtendInterval ?? Math.floor(ttl / 3);
+
+      if (!Number.isInteger(interval) || interval <= 0) {
+        throw new Error(
+          `Invalid autoExtendInterval (${interval}ms): must be a positive integer`,
+        );
+      }
+
+      if (interval >= ttl) {
+        throw new Error(
+          `autoExtendInterval (${interval}ms) must be strictly less than ` +
+            `ttl (${ttl}ms) — otherwise the lease can expire between ` +
+            `extensions and be stolen`,
+        );
+      }
+
+      this.autoExtendInterval = interval;
+    } else if (autoExtendInterval !== undefined && autoExtendInterval !== 0) {
+      throw new Error(
+        `autoExtendInterval was provided (${autoExtendInterval}ms) but ` +
+          `autoExtend is false — either enable autoExtend or remove the interval`,
+      );
     }
 
     this.logger = logger.createLogger(this.constructor.name);
@@ -431,5 +454,9 @@ export class RedisLock extends Runnable<TLockerEvent> {
 
   getRetryAttempts(): number {
     return this.backoff?.getAttempts() ?? 0;
+  }
+
+  getAutoExtendInterval(): number {
+    return this.autoExtendInterval;
   }
 }
