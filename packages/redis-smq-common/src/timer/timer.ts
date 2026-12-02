@@ -57,7 +57,7 @@ export class Timer extends Runnable {
 
     this.timer = setTimeout(() => {
       this.timer = null;
-      if (this.isRunning()) fn();
+      if (this.isOperational()) fn();
     }, delayMs);
 
     return true;
