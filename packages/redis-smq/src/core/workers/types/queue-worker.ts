@@ -8,8 +8,26 @@
  */
 
 import { IWorkerPayload } from '../../common/workers/types/worker.js';
-import { IQueueParsedParams } from '../../../contracts/index.js';
+import {
+  IQueueParams,
+  IQueueParsedParams,
+  IRedisSMQParsedConfig,
+} from '../../../contracts/index.js';
+import { ICoordinatorConfig } from '../coordinator-config.js';
+import { IRedisConfig } from 'redis-smq-common';
+
+export type TQueueWorkerSetEvent = {
+  'workers.fatal': (err: Error) => void;
+};
 
 export interface IQueueWorkerPayload extends IWorkerPayload {
   queueParsedParams: IQueueParsedParams;
 }
+
+export type TQueueWorkerSetThreadData = {
+  queue: IQueueParams;
+  coordinatorConfig: Readonly<ICoordinatorConfig>;
+  config: IRedisSMQParsedConfig;
+  redisConfig: IRedisConfig;
+  loggerNamespaces: string[];
+};

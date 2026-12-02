@@ -12,6 +12,7 @@ import { Pool } from '../redis/connection-pool/pool.js';
 import { ERedisConnectionAcquisitionMode } from '../redis/connection-pool/types/connection-pool.js';
 import { keys } from '../redis/keys/keys.js';
 import { IWorkerPayload } from '../workers/types/worker.js';
+import { isMainThread } from 'node:worker_threads';
 
 export abstract class WorkerAbstract extends Worker {
   protected override logger: ILogger;
@@ -61,6 +62,15 @@ export abstract class WorkerAbstract extends Worker {
 
   protected override goingUp(): ((cb: ICallback) => void)[] {
     return super.goingUp().concat([
+      (cb) => {
+        if (!isMainThread) {
+          import('../../../redis-smq/redis-smq.js').then(({ RedisSMQ }) => {
+            RedisSMQ.initialize(this.redisConfig, cb);
+          });
+          return;
+        }
+        cb();
+      },
       (cb: ICallback) => {
         Pool.getInstance().acquire(
           ERedisConnectionAcquisitionMode.SHARED,
@@ -83,6 +93,15 @@ export abstract class WorkerAbstract extends Worker {
         if (this.redisClient) {
           Pool.getInstance().release(this.redisClient);
           this.redisClient = null;
+        }
+        cb();
+      },
+      (cb: ICallback) => {
+        if (!isMainThread) {
+          import('../../../redis-smq/redis-smq.js').then(({ RedisSMQ }) => {
+            RedisSMQ.shutdown(() => cb());
+          });
+          return;
         }
         cb();
       },

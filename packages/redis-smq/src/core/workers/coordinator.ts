@@ -43,65 +43,33 @@ import { isMainThread } from 'node:worker_threads';
  *
  * ## Model
  *
- * Before this coordinator existed, each `MessageHandler` (one per
- * consumer × queue) spawned its own `WorkerCluster` of five workers,
- * gated by the queue's `WorkersLock`. Consumers and workers were
- * entangled: a worker set could only run if a consumer was running,
- * and N consumers on one queue produced N clusters racing for one lock.
- *
- * The Coordinator breaks that entanglement. One per process. It scans
- * `AllQueues()` on a fixed cadence, tries to acquire each queue's
- * `WorkersLock` under a lease, spawns a `QueueWorkerSet` for every queue
- * it wins, and tears the set down on queue deletion, lease theft, or
- * process shutdown. Consumers now only `_subscribeConsumer`, `dequeue`,
- * and process; the worker lifecycle is fully out of their hands.
+ * One Coordinator per process (main thread only). It scans AllQueues(),
+ * tries to acquire each queue's WorkersLock, and for every lease it wins
+ * starts a QueueWorkerSet (one worker_thread running the five jobs).
+ * Consumers no longer spawn those workers.
  *
  * ## Lease discipline
  *
- * Leases use `RedisLock` from `redis-smq-common` in **auto-extend mode**
- * with `autoExtendInterval = leaseRefresh * 1000`. That means:
- *
- *   - Acquisition is `SET NX PX leaseTTL this.coordinatorId`.
- *   - The lock extends itself every `leaseRefresh` seconds. The
- *     `leaseRefresh < leaseTTL` constraint is enforced by
- *     `CoordinatorConfig.validate`, so a live coordinator cannot lose
- *     its lease between refreshes.
- *   - A theft (another coordinator overwriting the lease) surfaces as
- *     `locker.error` with `ExtendLockError`. The listener installed in
- *     `tryAcquire` tears down this queue's worker set — the winner is
- *     now the only writer, and we must not touch the queue's worker
- *     lifecycle any longer.
- *   - Shutdown releases via `RedisLock.releaseLock` (ownership-checked
- *     `DEL`). Calling it on an already-stolen lock is a no-op, so the
- *     teardown path is safe whether the lease was lost or not.
- *
- * ## Kill switch
- *
- * `CoordinatorConfig.getConfig().enabled` is an internal test hook.
- * When false, the coordinator is inert: no initial reconcile at
- * `goingUp`, no acquire on `queue.queueCreated`, no work on the
- * reconcile tick. Existing tracked worker sets are NOT torn down —
- * disabling is "stop spawning new work", not "drop what's running". The
- * flag is checked on every tick and every event so that tests can
- * toggle it mid-run and have the next tick honor the change without a
- * `shutdown` / `run` cycle.
- *
- * ## Failure model
- *
- * Coordinator-level errors are logged and swallowed. The next reconcile
- * tick retries. A worker-set error for one queue does not affect other
- * queues. A coordinator error does not crash the process. This differs
- * from the old per-consumer model, where a worker-set error tore down
- * the whole cluster attached to that consumer.
+ * RedisLock in auto-extend mode. Acquisition is on this thread; the
+ * lock is never moved into the child. Theft surfaces as locker.error
+ * and tears that queue's set down. releaseLock is ownership-checked
+ * DEL; stolen lock → no-op.
  *
  * ## Shutdown vs in-flight acquire
  *
- * `queue.queueCreated` and reconcile both call `tryAcquire`, which is
- * async (`acquireLock` then `workerSet.run`). Shutdown must not snapshot
- * `trackedQueues` until those callbacks have settled, and must not spawn
- * workers after the coordinator has left the operational state. Otherwise
- * a short test can tear the coordinator down with an empty map, then
- * watch workers go up with nobody left to shut them down.
+ * tryAcquire is async (acquireLock, then workerSet.run which waits
+ * until the child thread is up). goingDown drains reconcile + every
+ * in-flight acquire before snapshotting trackedQueues. After every
+ * async gap, if we are no longer operational we do not spawn; if we
+ * already hold the lock we release it.
+ *
+ * ## Worker thread death
+ *
+ * QueueWorkerSet emits `workers.fatal` when the child dies while the
+ * set is still supposed to be up. That is treated like lease theft:
+ * dropTracked → shutdown handle → releaseLock. The next reconcile
+ * (or queueCreated) can acquire again. A failed run() before UP
+ * already releases the lease in spawnWorkers; do not double-listen.
  */
 
 interface ITrackedQueue {
@@ -472,6 +440,7 @@ export class Coordinator extends Runnable {
         // next tick retry. If shutdown already snapshotted/cleared the
         // map, delete is a no-op.
         this.trackedQueues.delete(key);
+        this.detachSetListeners(workerSet);
         this.detachLeaseListener(lock);
         lock.releaseLock(() => cb());
         return;
@@ -486,6 +455,16 @@ export class Coordinator extends Runnable {
         this.teardownQueue(key, tracked, () => cb());
         return;
       }
+
+      workerSet.once('workers.fatal', (fatalErr: Error) => {
+        const current = this.trackedQueues.get(key);
+        if (!current || current.workers !== workerSet) return;
+        this.logger.error(
+          `Coordinator: worker thread died for ${key}: ${fatalErr.message}`,
+          fatalErr,
+        );
+        this.dropTracked(key, current, () => void 0);
+      });
 
       cb();
     });
@@ -513,6 +492,7 @@ export class Coordinator extends Runnable {
     // worker shutdown does not re-enter `dropTracked` on a queue we
     // are already tearing down.
     this.detachLeaseListener(tracked.lock);
+    this.detachSetListeners(tracked.workers);
 
     tracked.workers.shutdown((workersErr) => {
       if (workersErr) {
@@ -529,6 +509,10 @@ export class Coordinator extends Runnable {
 
   private detachLeaseListener(lock: RedisLock): void {
     lock.removeAllListeners('locker.error');
+  }
+
+  private detachSetListeners(workers: QueueWorkerSet): void {
+    workers.removeAllListeners('workers.fatal');
   }
 
   // ═══════════════════════════════════════════════════════════════════════

@@ -9,7 +9,6 @@
 
 import { ICallback, ILogger, Runnable, Timer } from 'redis-smq-common';
 import { IWorkerPayload } from './types/worker.js';
-import { isMainThread } from 'node:worker_threads';
 
 export abstract class WorkerAbstract extends Runnable<Record<string, never>> {
   private timer: Timer | null = null;
@@ -39,15 +38,6 @@ export abstract class WorkerAbstract extends Runnable<Record<string, never>> {
   protected override goingUp(): ((cb: ICallback<void>) => void)[] {
     return super.goingUp().concat([
       (cb) => {
-        if (!isMainThread) {
-          import('../../../redis-smq/redis-smq.js').then(({ RedisSMQ }) => {
-            RedisSMQ.initialize(this.redisConfig, cb);
-          });
-          return;
-        }
-        cb();
-      },
-      (cb) => {
         this.logger.debug('Setting up workers timer');
         this.timer = new Timer(this.logger);
         this.timer.run(cb);
@@ -73,17 +63,6 @@ export abstract class WorkerAbstract extends Runnable<Record<string, never>> {
         } else {
           cb();
         }
-      },
-
-      // 3. Subprocess-only.
-      (cb: ICallback) => {
-        if (!isMainThread) {
-          import('../../../redis-smq/redis-smq.js').then(({ RedisSMQ }) => {
-            RedisSMQ.shutdown(() => cb());
-          });
-          return;
-        }
-        cb();
       },
     ].concat(super.goingDown());
   }
