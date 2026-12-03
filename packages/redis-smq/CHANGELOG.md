@@ -3,6 +3,22 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [11.0.0-next.9](https://github.com/weyoss/redis-smq/compare/v11.0.0-next.8...v11.0.0-next.9) (2026-12-03)
+
+### 📝 Documentation
+
+- **redis-smq:** sync API reference with recent source changes ([f942fd3](https://github.com/weyoss/redis-smq/commit/f942fd3d6cebfc936d2f2907a6982ccb632659b1))
+- **redis-smq:** update message audit expiration unit to milliseconds ([89bbafb](https://github.com/weyoss/redis-smq/commit/89bbafbd3a9d07ce2b841cc93d8b0e5dfa39c78a))
+
+### ♻️ Code Refactoring
+
+- **redis-smq:** clean up message audit config parsing ([1b3d4bd](https://github.com/weyoss/redis-smq/commit/1b3d4bdc6c623047878d7eebfa35df1b11750dc5))
+- **redis-smq:** coordinate queue-scoped workers at process scope ([0167b44](https://github.com/weyoss/redis-smq/commit/0167b447b82647d53b0d2128fb66e22e51b12045))
+
+### ⚡ Performance Improvements
+
+- **redis-smq:** implement one worker thread per leased queue ([f4abf63](https://github.com/weyoss/redis-smq/commit/f4abf63aa3ad9286fb7eb952e3c7cf698b1cd54e))
+
 ## [11.0.0-next.8](https://github.com/weyoss/redis-smq/compare/v11.0.0-next.7...v11.0.0-next.8) (2026-11-19)
 
 ### ✨ Features

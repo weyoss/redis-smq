@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [11.0.0-next.9](https://github.com/weyoss/redis-smq/compare/v11.0.0-next.8...v11.0.0-next.9) (2026-12-03)
+
+### ✨ Features
+
+- **redis-smq-common:** allow custom autoExtendInterval ([083e1b5](https://github.com/weyoss/redis-smq/commit/083e1b50bd0c1d14caa94f6db13c63ce8202632f))
+
+### 🐛 Bug Fixes
+
+- **redis-smq-common:** use isOperational check in timeout callback ([2bd17ef](https://github.com/weyoss/redis-smq/commit/2bd17ef45ccebd4fa8d86199f6f64bac405bb07c))
+
+### 📝 Documentation
+
+- **redis-smq-common:** sync API reference with recent source changes ([1d447e5](https://github.com/weyoss/redis-smq/commit/1d447e5ca0a2c8cbec675da68d4d0e1995212e00))
+- **redis-smq:** sync API reference with recent source changes ([f942fd3](https://github.com/weyoss/redis-smq/commit/f942fd3d6cebfc936d2f2907a6982ccb632659b1))
+- **redis-smq:** update message audit expiration unit to milliseconds ([89bbafb](https://github.com/weyoss/redis-smq/commit/89bbafbd3a9d07ce2b841cc93d8b0e5dfa39c78a))
+
+### ♻️ Code Refactoring
+
+- **redis-smq-common:** handle overlapping run and shutdown transitions ([743d84e](https://github.com/weyoss/redis-smq/commit/743d84ed8fb6a677bfc86dc8ecbfade7ea1b7dbe))
+- **redis-smq-common:** implement last-call-wins and immediate startup abort ([e23f8cd](https://github.com/weyoss/redis-smq/commit/e23f8cd5c9c460b0ddbb88d3e51686aff3f60790))
+- **redis-smq:** clean up message audit config parsing ([1b3d4bd](https://github.com/weyoss/redis-smq/commit/1b3d4bdc6c623047878d7eebfa35df1b11750dc5))
+- **redis-smq:** coordinate queue-scoped workers at process scope ([0167b44](https://github.com/weyoss/redis-smq/commit/0167b447b82647d53b0d2128fb66e22e51b12045))
+
+### ⚡ Performance Improvements
+
+- **redis-smq:** implement one worker thread per leased queue ([f4abf63](https://github.com/weyoss/redis-smq/commit/f4abf63aa3ad9286fb7eb952e3c7cf698b1cd54e))
+
+### 👷 Continuous Integration
+
+- enforce frozen lockfile in build and clean up release workflow ([687f0bc](https://github.com/weyoss/redis-smq/commit/687f0bcae3eb990b243c763820e76f2b1b965b97))
+
 ## [11.0.0-next.8](https://github.com/weyoss/redis-smq/compare/v11.0.0-next.7...v11.0.0-next.8) (2026-11-19)
 
 ### ✨ Features

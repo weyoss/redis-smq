@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [11.0.0-next.9](https://github.com/weyoss/redis-smq/compare/v11.0.0-next.8...v11.0.0-next.9) (2026-12-03)
+
+### ✨ Features
+
+- **redis-smq-common:** allow custom autoExtendInterval ([083e1b5](https://github.com/weyoss/redis-smq/commit/083e1b50bd0c1d14caa94f6db13c63ce8202632f))
+
+### 🐛 Bug Fixes
+
+- **redis-smq-common:** use isOperational check in timeout callback ([2bd17ef](https://github.com/weyoss/redis-smq/commit/2bd17ef45ccebd4fa8d86199f6f64bac405bb07c))
+
+### 📝 Documentation
+
+- **redis-smq-common:** sync API reference with recent source changes ([1d447e5](https://github.com/weyoss/redis-smq/commit/1d447e5ca0a2c8cbec675da68d4d0e1995212e00))
+
+### ♻️ Code Refactoring
+
+- **redis-smq-common:** handle overlapping run and shutdown transitions ([743d84e](https://github.com/weyoss/redis-smq/commit/743d84ed8fb6a677bfc86dc8ecbfade7ea1b7dbe))
+- **redis-smq-common:** implement last-call-wins and immediate startup abort ([e23f8cd](https://github.com/weyoss/redis-smq/commit/e23f8cd5c9c460b0ddbb88d3e51686aff3f60790))
+
 ## [11.0.0-next.8](https://github.com/weyoss/redis-smq/compare/v11.0.0-next.7...v11.0.0-next.8) (2026-11-19)
 
 **Note:** Version bump only for package redis-smq-common
