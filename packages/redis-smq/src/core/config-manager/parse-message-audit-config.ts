@@ -49,7 +49,7 @@ function parseMessageAuditMessagesConfig(
   if (validateNumericValue(cfg.queueSize) === false)
     throw new InvalidMessageAuditQueueSizeError();
 
-  if (validateNumericValue(cfg.expire) === false)
+  if (validateNumericValue(cfg.expire) === false || cfg.expire < 1000)
     throw new ConfigurationMessageAuditExpireError();
 
   return cfg;
