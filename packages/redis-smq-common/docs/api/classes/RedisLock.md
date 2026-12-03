@@ -2,8 +2,30 @@
 
 # Class: RedisLock
 
-Represents a distributed locking mechanism using Redis.
-Extends the Runnable class and implements locking, extending, and releasing operations.
+Distributed lock backed by Redis, implemented as a `Runnable`.
+
+## Two-phase lifecycle
+
+`acquireLock()` / `releaseLock()` drive the underlying `Runnable`
+lifecycle (`DOWN → GOING_UP → UP → GOING_DOWN → DOWN`). `GOING_UP`
+loads Lua scripts, runs the backoff (if enabled), and executes the
+lock-acquisition `SET NX PX`. `GOING_DOWN` shuts down the backoff and
+timer, releases the lock via Lua, then lets `Runnable` complete the
+state transition.
+
+## Rollback semantics
+
+`Runnable`'s lifecycle rollback (on failure in `GOING_UP`) is one-way
+— the state returns to `DOWN`, and a subsequent `run()` can retry.
+Same asymmetry as `Lifecycle` itself: shutdown is not rollback-able.
+
+## Listener ownership
+
+The constructor registers a Redis `'error'` listener on the shared
+`redisClient` — this is per-instance state that must be released
+when the lock shuts down. `goingDown` removes it before `release`
+runs, so late Redis errors during release-teardown don't re-enter
+`handleError` on a half-torn-down lock.
 
 ## Extends
 
@@ -13,7 +35,7 @@ Extends the Runnable class and implements locking, extending, and releasing oper
 
 ### Constructor
 
-> **new RedisLock**(`redisClient`, `logger`, `lockKey`, `ttl`, `retryOnFail?`, `autoExtend?`): `RedisLock`
+> **new RedisLock**(`redisClient`, `logger`, `lockKey`, `ttl`, `retryOnFail?`, `autoExtend?`, `autoExtendInterval?`): `RedisLock`
 
 #### Parameters
 
@@ -41,6 +63,10 @@ Extends the Runnable class and implements locking, extending, and releasing oper
 
 `boolean` = `false`
 
+##### autoExtendInterval?
+
+`number`
+
 #### Returns
 
 `RedisLock`
@@ -55,15 +81,11 @@ Extends the Runnable class and implements locking, extending, and releasing oper
 
 > **acquireLock**(`cb`): `void`
 
-Attempts to acquire a lock for the current instance.
-
 #### Parameters
 
 ##### cb
 
 [`ICallback`](../interfaces/ICallback.md)
-
-A callback function that will be invoked with an error (if any) upon successful execution.
 
 #### Returns
 
@@ -107,70 +129,15 @@ A callback function that will be invoked with an error (if any) upon successful 
 
 > **ensureIsOperational**(): `Promise`\<`void`\>
 
-Ensures the Runnable instance is operational (either starting up or fully running).
+Ensures the Runnable instance is operational (starting up or fully running,
+with no pending shutdown).
 
-This method checks the current state and takes appropriate action:
-
-- If the instance is running (`isRunning()`), the callback is called immediately.
-- If the instance is going up (`isGoingUp()`), the callback is queued to be called when startup completes.
-- If the instance is down (`isDown()`), it initiates startup and calls the callback when ready.
-- If the instance is going down (`isGoingDown()`), an error is returned as operation cannot be ensured during shutdown.
-
-This is useful for methods that need the component to be ready before performing operations,
-automatically starting it if it's not already running.
-
-**Use Cases:**
-
-- Ensuring a service is ready before processing requests
-- Lazy initialization of components
-- Recovery scenarios where the component might have been stopped
+Same last-writer-wins rules as `run()`: a shutdown in progress queues this
+callback until DOWN, then starts; a pending shutdown while going up is cancelled.
 
 ##### Returns
 
 `Promise`\<`void`\>
-
-- Returns a Promise if no callback is provided, otherwise returns void.
-
-##### Throws
-
-When called while the instance is shutting down.
-
-##### Throws
-
-Any error that occurs during startup if the instance was down.
-
-##### Example
-
-```typescript
-// Using callback pattern
-class MessageProcessor extends Runnable {
-  processMessage(message: string, cb: ICallback) {
-    this.ensureIsOperational((err) => {
-      if (err) return cb(err);
-      // Process message now that we're operational
-      this.handleMessage(message, cb);
-    });
-  }
-}
-
-// Using promise pattern
-class MessageProcessor extends Runnable {
-  async processMessage(message: string): Promise<void> {
-    await this.ensureIsOperational();
-    // Process message now that we're operational
-    await this.handleMessage(message);
-  }
-}
-
-// Usage
-const processor = new MessageProcessor();
-
-// This will automatically start the processor if needed
-await processor.processMessage('Hello');
-
-// Subsequent calls will use the already running instance
-await processor.processMessage('World');
-```
 
 ##### Inherited from
 
@@ -180,23 +147,11 @@ await processor.processMessage('World');
 
 > **ensureIsOperational**(`cb`): `void`
 
-Ensures the Runnable instance is operational (either starting up or fully running).
+Ensures the Runnable instance is operational (starting up or fully running,
+with no pending shutdown).
 
-This method checks the current state and takes appropriate action:
-
-- If the instance is running (`isRunning()`), the callback is called immediately.
-- If the instance is going up (`isGoingUp()`), the callback is queued to be called when startup completes.
-- If the instance is down (`isDown()`), it initiates startup and calls the callback when ready.
-- If the instance is going down (`isGoingDown()`), an error is returned as operation cannot be ensured during shutdown.
-
-This is useful for methods that need the component to be ready before performing operations,
-automatically starting it if it's not already running.
-
-**Use Cases:**
-
-- Ensuring a service is ready before processing requests
-- Lazy initialization of components
-- Recovery scenarios where the component might have been stopped
+Same last-writer-wins rules as `run()`: a shutdown in progress queues this
+callback until DOWN, then starts; a pending shutdown while going up is cancelled.
 
 ##### Parameters
 
@@ -204,59 +159,9 @@ automatically starting it if it's not already running.
 
 [`ICallback`](../interfaces/ICallback.md)
 
-Optional callback function to be called when the instance is operational.
-
-- If no error occurs, the callback is called with `null` (or no arguments).
-- If the instance is shutting down, an `AbortError` is passed.
-- If startup fails, the error is passed.
-- If not provided, the method returns a Promise that resolves when operational or rejects with any error.
-
 ##### Returns
 
 `void`
-
-- Returns a Promise if no callback is provided, otherwise returns void.
-
-##### Throws
-
-When called while the instance is shutting down.
-
-##### Throws
-
-Any error that occurs during startup if the instance was down.
-
-##### Example
-
-```typescript
-// Using callback pattern
-class MessageProcessor extends Runnable {
-  processMessage(message: string, cb: ICallback) {
-    this.ensureIsOperational((err) => {
-      if (err) return cb(err);
-      // Process message now that we're operational
-      this.handleMessage(message, cb);
-    });
-  }
-}
-
-// Using promise pattern
-class MessageProcessor extends Runnable {
-  async processMessage(message: string): Promise<void> {
-    await this.ensureIsOperational();
-    // Process message now that we're operational
-    await this.handleMessage(message);
-  }
-}
-
-// Usage
-const processor = new MessageProcessor();
-
-// This will automatically start the processor if needed
-await processor.processMessage('Hello');
-
-// Subsequent calls will use the already running instance
-await processor.processMessage('World');
-```
 
 ##### Inherited from
 
@@ -268,19 +173,25 @@ await processor.processMessage('World');
 
 > **extendLock**(`cb`): `void`
 
-Attempts to extend the lock's time-to-live (TTL) if auto-extension is not enabled.
-
 #### Parameters
 
 ##### cb
 
 [`ICallback`](../interfaces/ICallback.md)
 
-A callback function that will be invoked with an error (if any) or `undefined` upon successful execution.
-
 #### Returns
 
 `void`
+
+---
+
+### getAutoExtendInterval()
+
+> **getAutoExtendInterval**(): `number`
+
+#### Returns
+
+`number`
 
 ---
 
@@ -306,13 +217,9 @@ Retrieves the unique identifier of the Runnable instance.
 
 > **getRetryAttempts**(): `number`
 
-Gets the current retry attempt count if backoff is enabled.
-
 #### Returns
 
 `number`
-
-- The current attempt count, or 0 if backoff is not enabled.
 
 ---
 
@@ -374,13 +281,9 @@ Checks if the Runnable instance is currently going up.
 
 > **isLocked**(): `boolean`
 
-Checks if the lock is currently held.
-
 #### Returns
 
 `boolean`
-
-- Returns `true` if the lock is held, `false` otherwise.
 
 ---
 
@@ -413,13 +316,9 @@ Non-operational states:
 
 > **isReleased**(): `boolean`
 
-Checks if the lock is released.
-
 #### Returns
 
 `boolean`
-
-- Returns `true` if the lock is released, `false` otherwise.
 
 ---
 
@@ -549,15 +448,11 @@ Checks if the Runnable instance is currently up.
 
 > **releaseLock**(`cb`): `void`
 
-Releases the lock held by the current instance.
-
 #### Parameters
 
 ##### cb
 
 [`ICallback`](../interfaces/ICallback.md)
-
-A callback function that will be invoked with an error (if any) or `undefined` upon successful execution.
 
 #### Returns
 
@@ -627,11 +522,29 @@ A callback function that will be invoked with an error (if any) or `undefined` u
 
 > **run**(): `Promise`\<`void`\>
 
-Overrides the `run` method from the `Runnable` class to handle the lock acquisition process.
+Initiates the Runnable instance's execution.
+
+This method starts the Runnable instance by executing all tasks defined in the `goingUp()` hook.
+The startup sequence is executed in series, and each task's completion is awaited before proceeding.
+
+**State Transitions:**
+
+- If the instance is already running and shutdown is not pending, the callback is called immediately.
+- If the instance is going up, the callback is queued. A pending shutdown is cancelled (last call wins).
+- If the instance is going down, the callback is queued and startup begins after shutdown commits to DOWN.
+- If the instance is down, the startup process begins.
+
+**Error Handling:**
+
+- If any task in the startup sequence fails, the startup is aborted and the error is propagated.
+- If `forceShutdownOnError` is `true` (default), the instance will automatically begin shutdown after a startup error.
+- `handleError` during startup rollbacks immediately; it does not wait for UP.
 
 ##### Returns
 
 `Promise`\<`void`\>
+
+- Returns a Promise if no callback is provided, otherwise returns void.
 
 ##### Overrides
 
@@ -641,7 +554,23 @@ Overrides the `run` method from the `Runnable` class to handle the lock acquisit
 
 > **run**(`cb`): `void`
 
-Overrides the `run` method from the `Runnable` class to handle the lock acquisition process.
+Initiates the Runnable instance's execution.
+
+This method starts the Runnable instance by executing all tasks defined in the `goingUp()` hook.
+The startup sequence is executed in series, and each task's completion is awaited before proceeding.
+
+**State Transitions:**
+
+- If the instance is already running and shutdown is not pending, the callback is called immediately.
+- If the instance is going up, the callback is queued. A pending shutdown is cancelled (last call wins).
+- If the instance is going down, the callback is queued and startup begins after shutdown commits to DOWN.
+- If the instance is down, the startup process begins.
+
+**Error Handling:**
+
+- If any task in the startup sequence fails, the startup is aborted and the error is propagated.
+- If `forceShutdownOnError` is `true` (default), the instance will automatically begin shutdown after a startup error.
+- `handleError` during startup rollbacks immediately; it does not wait for UP.
 
 ##### Parameters
 
@@ -649,9 +578,13 @@ Overrides the `run` method from the `Runnable` class to handle the lock acquisit
 
 [`ICallback`](../interfaces/ICallback.md)
 
+Optional callback function to be called when the startup process completes.
+
 ##### Returns
 
 `void`
+
+- Returns a Promise if no callback is provided, otherwise returns void.
 
 ##### Overrides
 
@@ -667,69 +600,20 @@ Overrides the `run` method from the `Runnable` class to handle the lock acquisit
 
 Performs a graceful shutdown of the Runnable instance.
 
-This method initiates a clean shutdown process by executing all tasks defined in the `goingDown()` hook.
-The shutdown sequence is executed in series, and each task's completion is awaited before proceeding.
-
 **State Transitions:**
 
-- **If the instance is starting up (`isGoingUp()`)**:
-  - Startup is aborted (rolled back)
-  - All pending startup callbacks receive an `AbortError`
-  - Shutdown tasks are executed immediately
-- **If the instance is fully running (`isUp()`)**:
-  - The instance transitions to going down state
-  - Shutdown tasks are executed
-  - Once complete, the instance transitions to down state
-- **If already down or going down**:
-  - No action is taken, but callbacks are queued to be called when shutdown completes
-- **If not operational**:
-  - Success is returned immediately (already down)
+- **If starting up (`isGoingUp()`)**: startup is allowed to finish (commit to UP),
+  then shutdown starts. Pending `run()` callbacks resolve once UP is reached.
+  A later `run()` while still going up cancels this pending shutdown (last call wins).
+- **If fully running**: transition to going down and execute shutdown tasks.
+- **If already going down**: callbacks are queued; a pending restart is cancelled.
+- **If not operational**: success immediately (already down).
 
-**Error Handling:**
-
-- If any task in the shutdown sequence fails, the error is logged but shutdown continues
-- The instance always transitions to down state regardless of task errors
-- All queued callbacks are eventually called
-
-**Idempotency:**
-
-- Calling `shutdown()` multiple times is safe
-- Subsequent calls will queue their callbacks to be called when the shutdown process completes
+Errors in shutdown tasks are logged; the instance still commits to down.
 
 ##### Returns
 
 `Promise`\<`void`\>
-
-- Returns a Promise if no callback is provided, otherwise returns void.
-
-##### Example
-
-```typescript
-// Using callback pattern
-const runnable = new MyRunnable();
-await runnable.run();
-
-runnable.shutdown((err) => {
-  if (err) {
-    console.error('Error during shutdown:', err);
-  } else {
-    console.log('Shutdown complete');
-  }
-});
-
-// Using promise pattern
-await runnable.run();
-await runnable.shutdown();
-console.log('Shutdown complete');
-
-// Shutdown during startup
-runnable.run(); // Starts async startup
-await runnable.shutdown(); // Aborts startup and shuts down
-
-// Multiple shutdown calls are safe
-runnable.shutdown(() => console.log('First'));
-runnable.shutdown(() => console.log('Second')); // Called after shutdown
-```
 
 ##### Inherited from
 
@@ -741,34 +625,16 @@ runnable.shutdown(() => console.log('Second')); // Called after shutdown
 
 Performs a graceful shutdown of the Runnable instance.
 
-This method initiates a clean shutdown process by executing all tasks defined in the `goingDown()` hook.
-The shutdown sequence is executed in series, and each task's completion is awaited before proceeding.
-
 **State Transitions:**
 
-- **If the instance is starting up (`isGoingUp()`)**:
-  - Startup is aborted (rolled back)
-  - All pending startup callbacks receive an `AbortError`
-  - Shutdown tasks are executed immediately
-- **If the instance is fully running (`isUp()`)**:
-  - The instance transitions to going down state
-  - Shutdown tasks are executed
-  - Once complete, the instance transitions to down state
-- **If already down or going down**:
-  - No action is taken, but callbacks are queued to be called when shutdown completes
-- **If not operational**:
-  - Success is returned immediately (already down)
+- **If starting up (`isGoingUp()`)**: startup is allowed to finish (commit to UP),
+  then shutdown starts. Pending `run()` callbacks resolve once UP is reached.
+  A later `run()` while still going up cancels this pending shutdown (last call wins).
+- **If fully running**: transition to going down and execute shutdown tasks.
+- **If already going down**: callbacks are queued; a pending restart is cancelled.
+- **If not operational**: success immediately (already down).
 
-**Error Handling:**
-
-- If any task in the shutdown sequence fails, the error is logged but shutdown continues
-- The instance always transitions to down state regardless of task errors
-- All queued callbacks are eventually called
-
-**Idempotency:**
-
-- Calling `shutdown()` multiple times is safe
-- Subsequent calls will queue their callbacks to be called when the shutdown process completes
+Errors in shutdown tasks are logged; the instance still commits to down.
 
 ##### Parameters
 
@@ -776,46 +642,9 @@ The shutdown sequence is executed in series, and each task's completion is await
 
 [`ICallback`](../interfaces/ICallback.md)
 
-Optional callback function to be called when the shutdown process completes.
-
-- If no error occurs, the callback is called with `null` (or no arguments).
-- Any errors during shutdown are passed to the callback as the first argument.
-- If not provided, the method returns a Promise that resolves when shutdown completes or rejects with any error.
-
 ##### Returns
 
 `void`
-
-- Returns a Promise if no callback is provided, otherwise returns void.
-
-##### Example
-
-```typescript
-// Using callback pattern
-const runnable = new MyRunnable();
-await runnable.run();
-
-runnable.shutdown((err) => {
-  if (err) {
-    console.error('Error during shutdown:', err);
-  } else {
-    console.log('Shutdown complete');
-  }
-});
-
-// Using promise pattern
-await runnable.run();
-await runnable.shutdown();
-console.log('Shutdown complete');
-
-// Shutdown during startup
-runnable.run(); // Starts async startup
-await runnable.shutdown(); // Aborts startup and shuts down
-
-// Multiple shutdown calls are safe
-runnable.shutdown(() => console.log('First'));
-runnable.shutdown(() => console.log('Second')); // Called after shutdown
-```
 
 ##### Inherited from
 

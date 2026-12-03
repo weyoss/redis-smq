@@ -252,8 +252,8 @@ Get worker ID
 
 > **run**(`cb`): `void`
 
-Run the worker in fire-and-forget mode
-No response expected from worker thread
+Run the worker in fire-and-forget mode.
+No response expected from the worker thread.
 
 #### Parameters
 
