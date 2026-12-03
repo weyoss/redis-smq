@@ -51,11 +51,8 @@ jobs:
           node-version: 22
           cache: 'pnpm'
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
       - name: Build workspaces
-        run: pnpm build
+        run: pnpm build:clean
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

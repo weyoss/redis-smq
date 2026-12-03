@@ -69,9 +69,6 @@ jobs:
         # No `version` input: the action reads `packageManager` from
         # package.json (pnpm@12.11.2), keeping a single source of truth.
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
       - name: Release pre-release (next branch)
         if: github.event.workflow_run.head_branch == 'next'
         env:

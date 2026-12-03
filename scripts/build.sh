@@ -13,7 +13,7 @@ set -euxo pipefail
 
 clean_root_directory() {
   echo "Cleaning root directory..."
-  rm -rf node_modules && rm pnpm-lock.yaml
+  rm -rf node_modules
 }
 
 clean_workspaces() {
@@ -23,7 +23,7 @@ clean_workspaces() {
 
 install_dependencies() {
   echo "Installing dependencies..."
-  pnpm install
+  pnpm install --frozen-lockfile
 }
 
 # Handles the build process with optional cleaning
