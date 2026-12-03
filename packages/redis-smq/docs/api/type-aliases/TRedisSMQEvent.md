@@ -2,7 +2,7 @@
 
 # Type Alias: TRedisSMQEvent
 
-> **TRedisSMQEvent** = [`TConfigurationEvent`](TConfigurationEvent.md) & [`TConsumerEvent`](TConsumerEvent.md) & [`TProducerEvent`](TProducerEvent.md) & [`TQueueEvent`](TQueueEvent.md)
+> **TRedisSMQEvent** = [`TConfigurationEvent`](TConfigurationEvent.md) & [`TConsumerEvent`](TConsumerEvent.md) & [`TProducerEvent`](TProducerEvent.md) & [`TQueueEvent`](TQueueEvent.md) & [`TSchedulerEvent`](TSchedulerEvent.md)
 
 The union of every event the library can emit on the public event bus.
 

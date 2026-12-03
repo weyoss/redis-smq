@@ -108,6 +108,7 @@
 - [TQueueStateTransitionOptions](type-aliases/TQueueStateTransitionOptions.md)
 - [TQueueStateTransitionUserOptions](type-aliases/TQueueStateTransitionUserOptions.md)
 - [TRedisSMQEvent](type-aliases/TRedisSMQEvent.md)
+- [TSchedulerEvent](type-aliases/TSchedulerEvent.md)
 - [TTopicBindings](type-aliases/TTopicBindings.md)
 
 ## Variables

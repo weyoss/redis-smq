@@ -81,7 +81,7 @@ eventBus.on('queue.queueCreated', (queue, properties) => {
 
 ##### E
 
-`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent
+`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent \| keyof TSchedulerEvent
 
 #### Parameters
 
@@ -243,7 +243,7 @@ eventBus.on('queue.queueCreated', (queue, properties) => {
 
 ##### E
 
-`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent
+`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent \| keyof TSchedulerEvent
 
 #### Parameters
 
@@ -269,7 +269,7 @@ eventBus.on('queue.queueCreated', (queue, properties) => {
 
 ##### E
 
-`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent
+`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent \| keyof TSchedulerEvent
 
 #### Parameters
 
@@ -299,7 +299,7 @@ eventBus.on('queue.queueCreated', (queue, properties) => {
 
 ##### E
 
-`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent
+`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent \| keyof TSchedulerEvent
 
 #### Parameters
 
@@ -329,7 +329,7 @@ eventBus.on('queue.queueCreated', (queue, properties) => {
 
 ##### E
 
-`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent
+`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent \| keyof TSchedulerEvent
 
 #### Parameters
 
@@ -355,7 +355,7 @@ eventBus.on('queue.queueCreated', (queue, properties) => {
 
 ##### E
 
-`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent
+`E` _extends_ `"configuration.updated"` \| keyof TConsumerEvent \| keyof TProducerEvent \| keyof TQueueEvent \| keyof TSchedulerEvent
 
 #### Parameters
 

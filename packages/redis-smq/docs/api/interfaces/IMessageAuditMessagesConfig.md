@@ -15,9 +15,9 @@ Two limits govern retention:
 - `queueSize`: maximum number of message IDs to keep. When the list
   grows past this, the oldest entries are trimmed.
 
-- `expire`: maximum age in seconds. Entries older than this are
-  removed by Redis's passive expiration when the list is next
-  touched.
+- `expire`: maximum age in milliseconds, should be >= 1000. Entries
+  older than this are removed by Redis's passive expiration when
+  the list is next touched.
 
 Both limits can be active simultaneously; the stricter one wins. A
 value of `0` disables that limit. Setting both to `0` gives unlimited
@@ -32,7 +32,7 @@ the queue.
 const cfg: IMessageAuditMessagesConfig = {
   enabled: true,
   queueSize: 1000,
-  expire: 7 * 24 * 60 * 60,
+  expire: 7 * 24 * 60 * 60 * 1000,
 };
 ```
 
@@ -66,7 +66,7 @@ false;
 
 > **expire**: `number`
 
-Maximum age of a message ID, in seconds.
+Maximum age of a message ID, in milliseconds.
 
 Older entries are removed by Redis's passive expiration the next
 time the list is accessed. The library does not actively sweep the
@@ -74,11 +74,6 @@ list; removal is deferred to the next read or write.
 
 Setting to `0` disables time-based expiration. Combined with
 `queueSize: 0`, this gives unlimited retention.
-
-The value is used as the argument to Redis's `PEXPIRE` after
-converting from seconds to milliseconds internally. The unit in the
-public config is seconds for readability; a value of `3600` means
-one hour, not one millisecond.
 
 #### Default
 
