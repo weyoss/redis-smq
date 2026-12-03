@@ -20,65 +20,61 @@ import {
   IMessageAuditParsedConfig,
 } from '../../contracts/index.js';
 
-function validateNumericValue(value: unknown): number | false {
-  const numericValue = Number(value);
-  if (isNaN(numericValue) || numericValue < 0) return false;
+function parseFiniteNumber(value: unknown, min: number): number | undefined {
+  const numericValue = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(numericValue) || numericValue < min) return undefined;
   return numericValue;
+}
+
+function parseExpire(value: unknown): number | undefined {
+  const expire = parseFiniteNumber(value, 0);
+  if (expire === undefined) return undefined;
+  if (expire !== 0 && expire < 1000) return undefined;
+  return expire;
+}
+
+function mergeAuditSection<T extends { enabled: boolean }>(
+  config: boolean | Partial<T> | undefined,
+  defaults: T,
+): T {
+  if (config === undefined) return { ...defaults };
+  if (typeof config === 'boolean') return { ...defaults, enabled: config };
+  return { ...defaults, ...config };
 }
 
 function parseMessageAuditMessagesConfig(
   config: boolean | Partial<IMessageAuditMessagesConfig> | undefined,
-  defaultConfigOptions: IMessageAuditMessagesConfig,
+  defaults: IMessageAuditMessagesConfig,
 ): IMessageAuditMessagesConfig {
-  if (typeof config === 'undefined') {
-    return { ...defaultConfigOptions };
+  const cfg = mergeAuditSection(config, defaults);
+  if (typeof config !== 'object' || config === null) return cfg;
+
+  if ('queueSize' in config) {
+    const queueSize = parseFiniteNumber(config.queueSize, 0);
+    if (queueSize === undefined) throw new InvalidMessageAuditQueueSizeError();
+    cfg.queueSize = queueSize;
   }
 
-  if (typeof config === 'boolean') {
-    return {
-      ...defaultConfigOptions,
-      enabled: config,
-    };
+  if ('expire' in config) {
+    const expire = parseExpire(config.expire);
+    if (expire === undefined) throw new ConfigurationMessageAuditExpireError();
+    cfg.expire = expire;
   }
-
-  const cfg = {
-    ...defaultConfigOptions,
-    ...config,
-  };
-
-  if (validateNumericValue(cfg.queueSize) === false)
-    throw new InvalidMessageAuditQueueSizeError();
-
-  if (validateNumericValue(cfg.expire) === false || cfg.expire < 1000)
-    throw new ConfigurationMessageAuditExpireError();
 
   return cfg;
 }
 
 function parseUnacknowledgementHistoryConfig(
   config: boolean | Partial<IMessageAuditHistoryConfig> | undefined,
-  defaultConfigOptions: IMessageAuditHistoryConfig,
+  defaults: IMessageAuditHistoryConfig,
 ): IMessageAuditHistoryConfig {
-  // Handle undefined
-  if (typeof config === 'undefined') {
-    return { ...defaultConfigOptions };
-  }
+  const cfg = mergeAuditSection(config, defaults);
+  if (typeof config !== 'object' || config === null) return cfg;
 
-  // Handle boolean
-  if (typeof config === 'boolean') {
-    return {
-      ...defaultConfigOptions,
-      enabled: config,
-    };
-  }
-
-  const cfg: IMessageAuditHistoryConfig = {
-    ...defaultConfigOptions,
-    ...config,
-  };
-
-  if (validateNumericValue(cfg.maxSize) === false) {
-    throw new InvalidMessageAuditHistorySizeError();
+  if ('maxSize' in config) {
+    const maxSize = parseFiniteNumber(config.maxSize, 0);
+    if (maxSize === undefined) throw new InvalidMessageAuditHistorySizeError();
+    cfg.maxSize = maxSize;
   }
 
   return cfg;
@@ -87,33 +83,29 @@ function parseUnacknowledgementHistoryConfig(
 export function parseMessageAuditConfig(
   config: boolean | IMessageAuditConfig = {},
 ): IMessageAuditParsedConfig {
-  // Extract configuration values
-  let userConfig: IMessageAuditConfig;
-  if (typeof config === 'boolean') {
-    // If config is a boolean, apply it to all audit types
-    userConfig = {
-      acknowledgedMessages: config,
-      deadLetteredMessages: config,
-      unacknowledgementHistory: config,
-    };
-  } else {
-    userConfig = config;
-  }
+  const userConfig: IMessageAuditConfig =
+    typeof config === 'boolean'
+      ? {
+          acknowledgedMessages: config,
+          deadLetteredMessages: config,
+          unacknowledgementHistory: config,
+        }
+      : config;
 
-  const defaultMessageAudit = defaultConfig.messageAudit;
+  const { messageAudit } = defaultConfig;
 
   return {
     acknowledgedMessages: parseMessageAuditMessagesConfig(
       userConfig.acknowledgedMessages,
-      defaultMessageAudit.acknowledgedMessages,
+      messageAudit.acknowledgedMessages,
     ),
     deadLetteredMessages: parseMessageAuditMessagesConfig(
       userConfig.deadLetteredMessages,
-      defaultMessageAudit.deadLetteredMessages,
+      messageAudit.deadLetteredMessages,
     ),
     unacknowledgementHistory: parseUnacknowledgementHistoryConfig(
       userConfig.unacknowledgementHistory,
-      defaultMessageAudit.unacknowledgementHistory,
+      messageAudit.unacknowledgementHistory,
     ),
   };
 }
